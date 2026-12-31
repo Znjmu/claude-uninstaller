@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# claude-uninstaller - remove Claude Desktop / Claude Code and their residue (macOS)
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (source-available; see LICENSE)
+# No network calls, no telemetry, no binaries. Dry-run by default: lists targets only.
+
+set -u
+
+VERSION="0.1.0"
+ROOT="${CU_HOME:-$HOME}"
+DRY_RUN=1
+MODE="all"
+PURGE=0
+JSON=0
+CHECK=0
+FIXED_VERSION="20.3155.2"   # first Claude Desktop release with Umber Finch removed (as reported)
+
+usage() {
+  cat <<'EOF'
+claude-uninstaller - remove Claude Desktop / Claude Code and their residue (macOS)
+
+Usage: claude-uninstaller [options]
+
+Default: dry-run. Lists target paths, sizes and impact; removes nothing.
+
+Options:
+  -y, --yes        actually remove (moves to Trash by default, recoverable)
+      --mode MODE  app    applications only
+                   cache  caches and logs only (safe; keeps login and history)
+                   all    everything: apps + data + caches (default)
+      --purge      delete permanently instead of moving to Trash
+      --json       print the target list as JSON (dry-run)
+      --check      read-only: look for the umber-finch module, list Claude Desktop / Claude Code versions
+  -h, --help       show this help
+  -V, --version    show version
+
+Examples:
+  claude-uninstaller                  # see what would be removed and how large it is
+  claude-uninstaller --check          # check for the Umber Finch module and versions
+  claude-uninstaller --mode app -y    # remove applications only
+  claude-uninstaller -y               # remove everything, to Trash
+  claude-uninstaller -y --purge       # remove everything permanently
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -y|--yes)     DRY_RUN=0 ;;
+    --purge)      PURGE=1 ;;
+    --json)       JSON=1 ;;
+    --check)      CHECK=1 ;;
+    --mode)       shift; [ $# -gt 0 ] || { echo "--mode requires a value" >&2; exit 2; }; MODE="$1" ;;
+    --mode=*)     MODE="${1#--mode=}" ;;
+    -h|--help)    usage; exit 0 ;;
+    -V|--version) echo "claude-uninstaller $VERSION"; exit 0 ;;
+    *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+case "$MODE" in app|cache|all) ;; *) echo "Invalid --mode: ${MODE} (use app|cache|all)" >&2; exit 2 ;; esac
+
+# ---------------------------------------------------------------- targets
+# format: tier|path|note
+TARGETS=(
+  # --- app: applications ---
+  "app|/Applications/Claude.app|Claude Desktop app"
+  "app|$ROOT/Applications/Claude.app|Claude Desktop (per-user install)"
+  "app|$ROOT/Applications/Claude Code.app|Claude Code desktop app"
+  "app|$ROOT/Applications/Claude Code URL Handler.app|Claude Code URL Handler"
+
+  # --- data: account / config / sessions / VM images (login, history, MCP config are lost) ---
+  "data|$ROOT/Library/Application Support/Claude|Claude Desktop config (incl. MCP: claude_desktop_config.json)"
+  "data|$ROOT/Library/Application Support/Claude-3p|Claude Desktop data: Electron cache, claude-code runtime, VM images (largest item)"
+  "data|$ROOT/.claude|Claude Code config, session history, projects, skills, plugins"
+  "data|$ROOT/.claude.json|Claude Code global state file (login, project list)"
+  "data|$ROOT/.config/claude|Claude config dir (XDG style)"
+  "data|$ROOT/.local/share/claude|Claude Code native binaries, all versions"
+  "data|$ROOT/.local/bin/claude|claude command symlink (link only)"
+
+  # --- cache: caches and logs (safe to remove) ---
+  "cache|$ROOT/Library/Caches/claude-cli-nodejs|Claude Code CLI cache"
+  "cache|$ROOT/Library/Caches/com.anthropic.claudefordesktop|Claude Desktop cache"
+  "cache|$ROOT/Library/Caches/com.anthropic.claudefordesktop.ShipIt|Claude Desktop updater cache"
+  "cache|$ROOT/Library/Logs/Claude|Claude Desktop logs"
+  "cache|$ROOT/Library/Logs/Claude-3p|Claude Desktop (3p) logs"
+  "cache|$ROOT/Library/Preferences/com.anthropic.claudefordesktop.plist|Claude Desktop preferences"
+  "cache|$ROOT/Library/Saved Application State/com.anthropic.claudefordesktop.savedState|Window state"
+  "cache|$ROOT/Library/HTTPStorages/com.anthropic.claudefordesktop|HTTP cache"
+  "cache|$ROOT/Library/WebKit/com.anthropic.claudefordesktop|WebKit data"
+)
+
+tier_wanted() {
+  case "$MODE" in
+    all)   return 0 ;;
+    app)   [ "$1" = "app" ] ;;
+    cache) [ "$1" = "cache" ] ;;
+  esac
+}
+
+size_kb() {
+  # symlink: count the link itself, do not follow
+  if [ -L "$1" ]; then echo 0; return; fi
+  du -sk "$1" 2>/dev/null | awk 'NR==1{print $1}' || echo 0
+}
+
+human() {
+  awk -v k="${1:-0}" 'BEGIN{
+    if (k >= 1048576) printf "%.1f GB", k/1048576;
+    else if (k >= 1024) printf "%.1f MB", k/1024;
+    else printf "0 KB";
+  }'
+}
+
+esc_json() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+# ---------------------------------------------------------------- preflight
+running=""
+if command -v pgrep >/dev/null 2>&1; then
+  for pat in "Claude.app/Contents/MacOS" "Claude Code.app/Contents/MacOS" "claude-code-vm"; do
+    if pgrep -f "$pat" >/dev/null 2>&1; then running="$running $pat"; fi
+  done
+fi
+
+# ---------------------------------------------------------------- --check (read-only)
+ver_ge() { # $1 >= $2 ?
+  awk -v a="$1" -v b="$2" 'BEGIN{
+    n=split(a,x,"."); m=split(b,y,".");
+    for(i=1;i<=3;i++){ ai=(i<=n?x[i]+0:0); bi=(i<=m?y[i]+0:0);
+      if(ai!=bi){ print (ai>bi)?1:0; exit } }
+    print 1
+  }'
+}
+
+if [ "$CHECK" = "1" ]; then
+  echo "claude-uninstaller $VERSION - local check (read-only, removes nothing)"
+  echo
+  echo "[1] Umber Finch device-check module (umber-finch.bin)"
+  hitlist=$(for d in "/Applications" "$ROOT/Applications" \
+             "$ROOT/Library/Application Support/Claude" \
+             "$ROOT/Library/Application Support/Claude-3p" \
+             "$ROOT/Library/Caches/com.anthropic.claudefordesktop.ShipIt" \
+             "$ROOT/Library/Caches/claude-cli-nodejs"; do
+    if [ -d "$d" ]; then find "$d" -maxdepth 6 -iname "*umber*finch*" 2>/dev/null; fi
+  done)
+  if [ -n "$hitlist" ]; then
+    printf '%s\n' "$hitlist" | sed 's/^/  hit: /'
+    hits=$(printf '%s\n' "$hitlist" | wc -l | tr -d ' ')
+    echo "  -> ${hits} hit(s). Update Claude Desktop to ${FIXED_VERSION}+ or uninstall it."
+  else
+    echo "  not found (scanned app dirs and Claude data dirs only, not the whole disk)"
+  fi
+  echo
+  echo "[2] Claude Desktop version"
+  found_app=0
+  for app in "/Applications/Claude.app" "$ROOT/Applications/Claude.app"; do
+    [ -d "$app" ] || continue
+    found_app=1
+    ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null | head -1)
+    [ -n "$ver" ] || ver="unknown"
+    if [ "$ver" != "unknown" ] && [ "$(ver_ge "$ver" "$FIXED_VERSION")" = "1" ]; then
+      echo "  $app  $ver  (>= ${FIXED_VERSION}; module reported removed)"
+    else
+      echo "  $app  $ver  (< ${FIXED_VERSION} or unknown; may still contain the module)"
+    fi
+  done
+  [ "$found_app" = "0" ] && echo "  not installed (no Claude.app in the app dirs)"
+  echo
+  echo "[3] Claude Code"
+  cli_bin=""
+  for b in "$ROOT/.local/bin/claude" "$(command -v claude 2>/dev/null)"; do
+    if [ -n "$b" ] && [ -e "$b" ]; then cli_bin="$b"; break; fi
+  done
+  if [ -n "$cli_bin" ]; then
+    cli_target=$(readlink "$cli_bin" 2>/dev/null)
+    echo "  claude command: $cli_bin${cli_target:+ -> $cli_target}"
+  else
+    echo "  claude command: not found"
+  fi
+  vdir="$ROOT/.local/share/claude/versions"
+  if [ -d "$vdir" ]; then
+    echo "  downloaded versions: $(ls "$vdir" 2>/dev/null | tr '\n' ' ')"
+  fi
+  if [ -d "$ROOT/.claude" ]; then echo "  ~/.claude: present"; else echo "  ~/.claude: absent"; fi
+  echo
+  echo "Note: Anthropic states the Dec 15-27 test did not involve Claude Code CLI."
+  echo "      Claude Code has its own settings to review: model-improvement toggle (5-year / 30-day retention)"
+  echo "      and plaintext transcripts under ~/.claude/projects. See README."
+  exit 0
+fi
+
+# ---------------------------------------------------------------- JSON output
+if [ "$JSON" = "1" ] && [ "$DRY_RUN" = "1" ]; then
+  printf '[\n'
+  first=1
+  for rec in "${TARGETS[@]}"; do
+    tier="${rec%%|*}"; rest="${rec#*|}"; path="${rest%%|*}"; note="${rest#*|}"
+    tier_wanted "$tier" || continue
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      kb=$(size_kb "$path"); exists=true
+    else
+      kb=0; exists=false
+    fi
+    [ "$first" = "1" ] || printf ',\n'
+    first=0
+    printf '  {"tier":"%s","path":"%s","exists":%s,"size_kb":%s,"note":"%s"}' \
+      "$tier" "$(esc_json "$path")" "$exists" "$kb" "$(esc_json "$note")"
+  done
+  printf '\n]\n'
+  exit 0
+fi
+
+# ---------------------------------------------------------------- list / act
+if [ "$DRY_RUN" = "1" ]; then
+  echo "claude-uninstaller $VERSION - dry-run, nothing will be removed"
+  echo "Scope: --mode $MODE"
+  echo
+else
+  echo "claude-uninstaller $VERSION - removing (mode=$MODE, target=$([ "$PURGE" = "1" ] && echo "permanent delete" || echo "Trash"))"
+  echo
+fi
+
+if [ -n "$running" ]; then
+  echo "! Claude process is running:$running"
+  echo "  Quit the app (or pkill) before continuing."
+  echo
+fi
+
+total_kb=0
+found=0
+removed=0
+failed=0
+trash_dir="$ROOT/.Trash"
+
+for tier in app data cache; do
+  tier_wanted "$tier" || continue
+  case "$tier" in
+    app)   label="[app] Applications" ;;
+    data)  label="[data] Account / config / sessions / images (login, history, MCP config are lost)" ;;
+    cache) label="[cache] Caches and logs (safe to remove)" ;;
+  esac
+  header_printed=0
+  for rec in "${TARGETS[@]}"; do
+    t="${rec%%|*}"; [ "$t" = "$tier" ] || continue
+    rest="${rec#*|}"; path="${rest%%|*}"; note="${rest#*|}"
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      if [ "$header_printed" = "0" ]; then echo "$label"; header_printed=1; fi
+      kb=$(size_kb "$path"); total_kb=$((total_kb + kb)); found=$((found + 1))
+      printf '  %-8s %s\n           %s\n' "$(human "$kb")" "$path" "$note"
+      if [ "$DRY_RUN" = "0" ]; then
+        if [ "$PURGE" = "1" ]; then
+          if rm -rf -- "$path" 2>/dev/null; then removed=$((removed + 1)); echo "           -> deleted"
+          else failed=$((failed + 1)); echo "           -> FAILED (permission denied?)"; fi
+        else
+          base=$(basename "$path")
+          dest="$trash_dir/$base"
+          if [ -e "$dest" ] || [ -L "$dest" ]; then dest="$trash_dir/$base.$(date +%s).$$"; fi
+          if [ -w "$trash_dir" ] && mv -- "$path" "$dest" 2>/dev/null; then
+            removed=$((removed + 1)); echo "           -> moved to Trash: $dest"
+          else
+            if rm -rf -- "$path" 2>/dev/null; then removed=$((removed + 1)); echo "           -> Trash unavailable, deleted directly"
+            else failed=$((failed + 1)); echo "           -> FAILED (permission denied?)"; fi
+          fi
+        fi
+      fi
+    fi
+  done
+  [ "$header_printed" = "1" ] && echo
+done
+
+if [ "$found" = "0" ]; then
+  echo "No Claude residue found (--mode ${MODE})."
+  exit 0
+fi
+
+echo "Total: $(human "$total_kb"), ${found} item(s)"
+echo
+
+if [ "$DRY_RUN" = "1" ]; then
+  echo "Next:"
+  echo "  claude-uninstaller --mode $MODE -y          # move to Trash (recoverable)"
+  echo "  claude-uninstaller --mode $MODE -y --purge  # delete permanently"
+else
+  echo "Done: ${removed} processed, ${failed} failed"
+  [ "$PURGE" = "0" ] && echo "Items are in the Trash. Empty it to free the space."
+  [ "$failed" -gt 0 ] && exit 1
+fi
+exit 0
