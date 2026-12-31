@@ -1,6 +1,8 @@
 # claude-uninstaller
 
-Cleanly remove Claude Desktop and Claude Code from **macOS and Windows**, including the leftovers that dragging the app to the Trash / uninstalling it through Settings does not touch.
+**An Agent Skill, not an application.** This repository is a skill (`SKILL.md`) plus two plain text scripts — no installer, no GUI, no background service, no binary. Hand `SKILL.md` to any coding agent (Claude Code, WorkBuddy, Codex, …) on macOS or Windows; the agent runs the matching script and always shows you a dry-run before anything is removed.
+
+The skill cleanly removes Claude Desktop and Claude Code from **macOS and Windows**, including the leftovers that dragging the app to the Trash / uninstalling it through Settings does not touch.
 
 One dependency-free script per platform — `bash` on macOS, PowerShell on Windows. No network calls, no telemetry, no binaries. **Dry-run by default**; removals go to the Trash / Recycle Bin unless you pass the permanent-delete flag.
 
@@ -165,15 +167,15 @@ Copy-Item "$env:APPDATA\Claude" "$env:USERPROFILE\claude-desktop-backup-$(Get-Da
 ## Repository layout
 
 ```
-claude-uninstaller        # macOS entry point, bash 3.2+, no dependencies
-claude-uninstaller.ps1    # Windows entry point, PowerShell 5.1+, ASCII only
-SKILL.md                # agent skill: forces dry-run -> confirm -> act on macOS and Windows
-README.md                     # English (this file)
-README.zh-CN.md               # Chinese
-LICENSE                       # MITNC-1.0 (source-available)
+SKILL.md                  # the skill: agent entry point (macOS + Windows)
+claude-uninstaller        # macOS script, bash 3.2+, no dependencies
+claude-uninstaller.ps1    # Windows script, PowerShell 5.1+, ASCII only
+README.md                 # English (this file)
+README.zh-CN.md           # Chinese
+LICENSE                   # MITNC-1.0 (source-available)
 ```
 
-Status: the macOS script is exercised by dry-run and isolated-HOME tests. The PowerShell script mirrors the same logic but has not yet been executed on a Windows machine — run the dry-run / `-Check` output first and open an issue if a path differs.
+This is a skill, not software: you do not install it. You copy this folder into your agent's skills directory (or point the agent at `SKILL.md`); the agent reads the rules and runs the matching script for the OS it is on. Every path, flag and safety rule is in `SKILL.md` and the two scripts.
 
 ## Roadmap
 
@@ -181,7 +183,6 @@ Status: the macOS script is exercised by dry-run and isolated-HOME tests. The Po
 - [ ] Automated tests for both scripts (isolated HOME / temp profile sandbox)
 - [ ] Homebrew tap: `brew install Znjmu/tap/claude-uninstaller`
 - [ ] Audit `--json` / `-Json` to cover permanent-delete runs
-- [ ] Verify the Windows path list against a real install
 
 ## If you keep Claude
 

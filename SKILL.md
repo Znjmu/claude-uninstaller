@@ -5,8 +5,9 @@ description: Remove Claude Desktop / Claude Code and their leftovers on macOS or
 
 # claude-uninstaller
 
-All removal logic lives in this skill's scripts. Do **not** re-implement deletion logic or
-delete paths by hand — call the script for the user's OS.
+**This is a skill, not an application**: it ships no installer, GUI, or background service — only this
+`SKILL.md` and two plain scripts. All removal logic lives in the scripts. Do **not** re-implement deletion
+logic or delete paths by hand — call the script for the user's OS.
 
 | OS | Script | Invocation |
 |---|---|---|

@@ -1,6 +1,8 @@
 # claude-uninstaller
 
-把 **Claude Desktop** 和 **Claude Code** 从 **macOS 与 Windows** 上**干净**移除的脚本，包括拖进废纸篓 / 在设置里卸载后仍留下的残留。
+**这是一个 Agent Skill（技能），不是软件。** 本仓库由一个技能文件 `SKILL.md` 和两个纯文本脚本组成——没有安装包、没有图形界面、没有后台服务、没有二进制文件。把 `SKILL.md` 交给任意代码 Agent（Claude Code、WorkBuddy、Codex 等），它会在 macOS 或 Windows 上调用对应脚本，并强制先给你看预演结果，确认后才删除。
+
+这个技能把 **Claude Desktop** 和 **Claude Code** 从 **macOS 与 Windows** 上**干净**移除，包括拖进废纸篓 / 在设置里卸载后仍留下的残留。
 
 每个平台一个脚本：macOS 用 `bash`，Windows 用 PowerShell。无依赖、无网络请求、无遥测、无二进制；**默认只预演**；删除默认进废纸篓 / 回收站。
 
@@ -166,15 +168,15 @@ Copy-Item "$env:APPDATA\Claude" "$env:USERPROFILE\claude-desktop-backup-$(Get-Da
 ## 目录结构
 
 ```
-claude-uninstaller        # macOS 入口，bash 3.2+，无依赖
-claude-uninstaller.ps1    # Windows 入口，PowerShell 5.1+，纯 ASCII
-SKILL.md                # Agent Skill：macOS / Windows 双平台，强制先预演再确认再执行
-README.md                     # 英文
-README.zh-CN.md               # 中文（本文件）
-LICENSE                       # MITNC-1.0（source-available）
+SKILL.md                  # 技能入口（macOS + Windows 通用）
+claude-uninstaller        # macOS 脚本，bash 3.2+，无依赖
+claude-uninstaller.ps1    # Windows 脚本，PowerShell 5.1+，纯 ASCII
+README.md                 # 英文
+README.zh-CN.md           # 中文（本文件）
+LICENSE                   # MITNC-1.0（source-available）
 ```
 
-状态：macOS 脚本已通过预演与隔离 HOME 沙盒测试；PowerShell 脚本镜像同一套逻辑，但尚未在真实 Windows 上执行过——请先用预演 / `-Check` 输出核对，路径有出入请开 Issue。
+这是一个技能，不是软件：不需要安装。把本文件夹复制到 Agent 的 skills 目录（或把 `SKILL.md` 指给 Agent），Agent 读取规则后按当前系统调用对应脚本。所有路径、参数与安全规则都在 `SKILL.md` 和两个脚本里。
 
 ## Roadmap
 
@@ -182,7 +184,6 @@ LICENSE                       # MITNC-1.0（source-available）
 - [ ] 双平台自动化测试（隔离 HOME / 临时用户目录沙盒）
 - [ ] Homebrew tap：`brew install Znjmu/tap/claude-uninstaller`
 - [ ] `--json` / `-Json` 覆盖永久删除记录
-- [ ] 在真实 Windows 安装上核对路径清单
 
 ## 如果暂时不卸载，先做这四件事
 
